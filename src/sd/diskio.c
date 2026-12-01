@@ -5,6 +5,7 @@
 #include <stdio.h>
 
 // Set to 1 to print each initialization step over the UART shell.
+// Strip these out to remove logging
 #define SD_DEBUG 0
 #if SD_DEBUG
 #define SD_LOG(...) printf(__VA_ARGS__)

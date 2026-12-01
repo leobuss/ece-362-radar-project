@@ -71,7 +71,8 @@ bool tof_init(void)
     }
  
     // st's driver: boot sensor, long range mode (6 m), set timing, start
-    if (vl53l4cx_c_init(TOF_XSHUT, TOF_ADDR << 1) != 0 ||
+    if (vl53l4cx_c_init(TOF_XSHUT, TOF_ADDR << 1) != 0 || 
+        vl53l4cx_c_stop() != 0 ||
         vl53l4cx_c_set_long_mode() != 0 ||
         vl53l4cx_c_set_timing_budget_us(TOF_BUDGET_US) != 0 ||
         vl53l4cx_c_start() != 0)
