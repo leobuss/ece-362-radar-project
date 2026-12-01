@@ -2,6 +2,40 @@
 #include "header.h"
 #include "main.h"
 
+// Shared variables
+volatile bool servo_settled = false;
+volatile bool tof_check_due = false;
+volatile bool timer_error = false;
+
+bool sd_ready = false;
+unsigned int reading_count = 0;
+uint64_t minute_start_ms = 0;
+bool history_mode = false;
+
+// Private servo state
+static volatile int angle = -90;
+static int direction = 1;
+
+// Measurement buffer
+static radar_reading_t readings[MAX_MINUTE_READINGS];
+
+// Button interrupt flags
+static volatile bool mode_pressed = false;
+static volatile bool history_pressed = false;
+
+// Debounce timestamps
+static uint64_t last_mode_press_ms = 0;
+static uint64_t last_history_press_ms = 0;
+
+// History state
+static bool history_requested = false;
+static int minutes_ago = 1;
+static uint64_t pause_start_ms = 0;
+static int historical_distances[SCAN_ANGLE_COUNT];
+
+// Forward declaration
+static void show_history(void);
+
 void schedule_timer(uint32_t delay_ms, alarm_callback_t callback)
 {
     if (add_alarm_in_ms(delay_ms, callback, NULL, false) <= 0)
@@ -93,7 +127,7 @@ static void exit_history(void)
     schedule_timer(1, move_servo_irq);
 }
 
-static void process_buttons(void)
+void process_buttons(void)
 {
     // Safely read and clear interrupt flags
     uint32_t interrupts = save_and_disable_interrupts();
@@ -138,7 +172,7 @@ static void process_buttons(void)
     }
 }
 
-static void init_buttons(void)
+void init_buttons(void)
 {
     gpio_init(MODE_BUTTON);
     gpio_set_dir(MODE_BUTTON, GPIO_IN);

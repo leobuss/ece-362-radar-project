@@ -10,6 +10,8 @@
 #define MAIN
 // main
 
+static uint64_t tof_start_us = 0;
+
 
 int main(void)
 {
