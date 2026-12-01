@@ -44,3 +44,19 @@ uint8_t sdcard_write(uint8_t b);
 void pwm_test(void);
 void display_test(void);
 void radar_test(void);
+
+#define SCAN_ANGLE_COUNT 181
+#define SCAN_UNMEASURED -3
+#define MAX_MINUTE_READINGS 2048
+#define MINUTE_MS 60000ULL
+
+typedef struct
+{
+    int16_t angle;
+    int16_t distance_mm;
+} radar_reading_t;
+
+bool scan_storage_init(void);
+bool scan_storage_save(const radar_reading_t *, unsigned);
+bool scan_storage_load(int, int distances[SCAN_ANGLE_COUNT]);
+int scan_storage_count(void);
