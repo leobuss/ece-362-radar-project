@@ -39,7 +39,7 @@ void enable_sdcard() {
 }
 
 void sdcard_io_high_speed() {
-    // spi_set_baudrate(spi1, 12000000);
+    spi_set_baudrate(spi1, 12000000);
 }
 
 void init_sdcard_io() {

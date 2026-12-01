@@ -2,12 +2,11 @@
 
 
 // Timing parameters
-#define SERVO_SETTLE_MS 20
+#define SERVO_SETTLE_MS 50
 #define TOF_CHECK_DELAY_MS 50
 #define TOF_RECHECK_MS 5
 #define TOF_TIMEOUT_MS 500
 
-#define DETECTION_THRESHOLD_MM 3000
 #define SERVO_STEP 5 // in degrees
 
 // timer interrupt flags
@@ -32,13 +31,16 @@ int64_t tof_check_irq(alarm_id_t id, void *data);
 // #define PWM_TEST
 // #define SD_TEST
 // #define I2C_TEST 
-#define RADAR_TEST
-// #define MAIN
+// #define RADAR_TEST
+#define MAIN
 // main
 
 void schedule_timer(uint32_t delay_ms, alarm_callback_t callback)
 {
-    add_alarm_in_ms(delay_ms, callback, NULL, false);
+    if (add_alarm_in_ms(delay_ms, callback, NULL, false) <= 0)
+    {
+        timer_error = true;
+    }
 }
 
 // Move servo, then set timer for settling
@@ -68,37 +70,31 @@ void process_measurement(int distance)
 {
     int measured_angle = angle;
 
-    bool detected = distance > 0 && distance <= DETECTION_THRESHOLD_MM;
-
     // anything outside of threshold ignore
-    int display_distance = distance;
-    if (distance > DETECTION_THRESHOLD_MM)
+    if (distance != TOF_ERROR && (distance <= 0 || distance > TOF_MAX_RANGE_MM))
     {
-        display_distance = TOF_NO_TARGET;
+        distance = TOF_NO_TARGET;
     }
 
-    if (detected)
+    radar_update(measured_angle, distance);
+    radar_draw_fields(measured_angle, distance);
+
+    if (measured_angle == 90)
     {
-        // sd card logging function once the sd card actually works
-        printf("detected object at %d degrees and %dm", angle, distance);
+        direction = -1;
+    }
+    else if (measured_angle == -90)
+    {
+        direction = 1;
     }
 
-    // go to next angle
-    int next_angle = angle + direction * SERVO_STEP;
-
-    if (next_angle > 90 || next_angle < -90)
-    {
-        direction = -direction;
-        next_angle = angle + direction * SERVO_STEP;
-    }
-
+    int next_angle = measured_angle + direction * SERVO_STEP;
+    if (next_angle > 90) next_angle = 90;
+    if (next_angle < -90) next angle = -90;
     angle = next_angle;
 
-    // state next servo movement
+    // scedule next servo movement
     schedule_timer(1, move_servo_irq);
-
-    // update display
-    radar_update(measured_angle, display_distance);
 }
 int main(void)
 {
@@ -116,13 +112,19 @@ int main(void)
         }
         lcd_init();
         pwm_start();
-        radar_draw_background();
+        radar_reset();
+        radar_draw_mode(false, 0);
         // start moving servo
         pwm_seek(-90);
-        schedule_timer(300, servo_settled_irq);
+        schedule_timer(500, servo_settled_irq);
 
         while (true)
         {
+            if (timer_error)
+            {
+                printf("Radar alarm schedulign failed\n");
+                return 1;
+            }
             if (servo_settled) // servo is at final position
             {
                 servo_settled = false;
