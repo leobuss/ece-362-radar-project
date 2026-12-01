@@ -5,6 +5,7 @@
 #define SD_SCK 30
 #define SD_CSn 29
 
+// hello
 struct reading
 {
     float angle;
