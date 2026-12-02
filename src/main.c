@@ -30,6 +30,13 @@ static uint64_t tof_start_us = 0;
 static volatile bool mode_pressed = false;
 static volatile bool history_pressed = false;
 
+// storage params
+void set_fattime(int year, int month, int day, int hour, int minute, int second);
+static FATFS fs;        
+static FIL   logfile;   
+static bool  sd_ok = false;
+static int numwrites = 0;
+
 // irq functions
 int64_t move_servo_irq(alarm_id_t id, void *data);
 int64_t servo_settled_irq(alarm_id_t id, void *data);
@@ -115,6 +122,32 @@ static void radar_init_buttons(void)
     );
 }
 
+// set up sd card log
+static bool sd_log_open(void)
+{
+    // set timestamps
+    set_fattime(2026, 12, 1, 19, 43, 0);
+
+    FRESULT fr = f_mount(&fs, "", 1);          // 1 = mount now (runs disk_initialize)
+    if (fr != FR_OK) 
+    {
+        printf("mount failed: %d\n", fr); 
+        return false; 
+    }
+
+    // open or create log file, seek to end
+    fr = f_open(&logfile, "SCANLOG.TXT", FA_WRITE | FA_OPEN_APPEND);
+    if (fr != FR_OK) 
+    {
+        printf("open failed: %d\n", fr); 
+        return false; 
+    }
+
+    //f_printf(&logfile, "angle,distance_mm\n"); //column labels
+    f_sync(&logfile); //confirm write
+    return true;
+}
+
 // process reading and schedule next position
 void process_measurement(int distance)
 {
@@ -129,9 +162,18 @@ void process_measurement(int distance)
         display_distance = TOF_NO_TARGET;
     }
 
-    if (detected)
+    if (detected && sd_ok)
     {
-        // sd card logging function once the sd card actually works
+        f_printf(&logfile, "%d,%d\n", measured_angle, distance);
+        if (++numwrites % 10 == 0) 
+        {
+            f_sync(&logfile);   // flush every 10 records
+
+        }
+    }
+    else if (detected)
+    {
+        //output to serial if SD is broken
         printf("detected object at %d degrees and %dm", angle, distance);
     }
 
@@ -172,7 +214,9 @@ int main(void)
         lcd_init();
         radar_init_buttons();
         pwm_start();
+        sd_ok = sd_log_open();
         radar_draw_background();
+        radar_draw_mode(false, 0);
 
         // start in live scan mode
         bool history_mode = false;
