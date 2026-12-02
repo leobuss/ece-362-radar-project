@@ -8,6 +8,8 @@
 #define TOF_NO_TARGET -1      // nothing in range
 #define TOF_ERROR     -2      // sensor or i2c problem
 #define TOF_MAX_RANGE_MM 6000 // use to scale the radar display
+#define RADAR_MIN_RANGE_MM 300
+#define RADAR_MAX_RANGE_MM 1000
  
 // vl53l4cx distance sensor
 bool tof_init(void);

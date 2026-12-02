@@ -10,7 +10,7 @@
 #define TOF_XSHUT -1       // sensor on/off pin, -1 if tied high on the breakout
  
 #define TOF_ADDR  0x29     // sensor's 7-bit i2c address
-#define TOF_BUDGET_US 50000 // time per measurement (33000 to 200000), longer = more range
+#define TOF_BUDGET_US 100000 // time per measurement (33000 to 200000), longer = more range
 #define TOF_TIMEOUT_MS 500  // give up if a measurement takes longer than this
 
 static bool measuring = false;      // true between tof_begin_measurement() and getting the result
@@ -72,6 +72,7 @@ bool tof_init(void)
  
     // st's driver: boot sensor, long range mode (6 m), set timing, start
     if (vl53l4cx_c_init(TOF_XSHUT, TOF_ADDR << 1) != 0 ||
+        vl53l4cx_c_stop() != 0 ||
         vl53l4cx_c_set_long_mode() != 0 ||
         vl53l4cx_c_set_timing_budget_us(TOF_BUDGET_US) != 0 ||
         vl53l4cx_c_start() != 0)
@@ -102,6 +103,11 @@ static int tof_get_closest(void)
     {
         uint8_t s = targets[i].status;
         if (s != 0 && s != 6 && s != 11)
+        {
+            continue;
+        }
+        if (targets[i].distance_mm < RADAR_MIN_RANGE_MM ||
+            targets[i].distance_mm > RADAR_MAX_RANGE_MM)
         {
             continue;
         }

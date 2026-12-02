@@ -269,7 +269,9 @@ void process_measurement(int distance)
     int measured_angle = angle;
 
     // anything outside of threshold ignore
-    if (distance != TOF_ERROR && (distance <= 0 || distance > TOF_MAX_RANGE_MM))
+        if (distance != TOF_ERROR &&
+        (distance < RADAR_MIN_RANGE_MM ||
+        distance > RADAR_MAX_RANGE_MM))
     {
         distance = TOF_NO_TARGET;
     }

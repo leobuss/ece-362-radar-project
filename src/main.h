@@ -1,6 +1,6 @@
 // Timing parameters
 #define SERVO_SETTLE_MS 50
-#define TOF_CHECK_DELAY_MS 50
+#define TOF_CHECK_DELAY_MS 100
 #define TOF_RECHECK_MS 5
 #define TOF_TIMEOUT_MS 500
 #include "hardware/sync.h"

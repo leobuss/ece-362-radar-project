@@ -452,7 +452,7 @@ void radar_update(int servo_angle, int distance_mm)
     const int yc = 205;
     const int radius = 140;
 
-    int radar_angle = servo_angle + 90;
+    int radar_angle = -1 * servo_angle + 90;
 
     if (radar_angle < 0) radar_angle = 0;
     if (radar_angle > 180) radar_angle = 180;
@@ -465,12 +465,13 @@ void radar_update(int servo_angle, int distance_mm)
     int old_y = radar_dot_y[index];
 
     // update only the angle currently being scanned
-    if (distance_mm > 0 && distance_mm <= 6000)
+    if (distance_mm >= RADAR_MIN_RANGE_MM &&
+    distance_mm <= RADAR_MAX_RANGE_MM)
     {
         radar_distances[index] = distance_mm;
 
         float rad = index * 3.14159265f / 180.0f;
-        float r = ((float)distance_mm / 6000.0f) * radius;
+        float r = ((float)distance_mm / RADAR_MAX_RANGE_MM) * radius;
 
         radar_dot_x[index] = xc + r * cosf(rad);
         radar_dot_y[index] = yc - r * sinf(rad);
@@ -521,7 +522,7 @@ void radar_draw_fields(int servo_angle, int distance_mm)
              "ANG: %+03d DEG", servo_angle);
 
     // format distance based on measurement status
-    if (distance_mm > 0 && distance_mm <= 6000)
+    if (distance_mm >= RADAR_MIN_RANGE_MM && distance_mm <= RADAR_MAX_RANGE_MM)
     {
         snprintf(distance_text, sizeof(distance_text),
                  "DIST: %4d MM", distance_mm);
@@ -595,12 +596,12 @@ void radar_show_history(const int distances[181],
         int distance = distances[i];
 
         // skip angles without a valid detection
-        if (distance <= 0 || distance > 6000)
+        if (distance < RADAR_MIN_RANGE_MM || distance > RADAR_MAX_RANGE_MM)
             continue;
 
         // convert angle and distance into lcd coordinates
-        float rad = i * 3.14159265f / 180.0f;
-        float r = ((float)distance / 6000.0f) * 140;
+        float rad = (180 - i) * 3.14159265f / 180.0f;
+        float r = ((float)distance / RADAR_MAX_RANGE_MM) * 140;
 
         int x = 160 + r * cosf(rad);
         int y = 205 - r * sinf(rad);
@@ -619,7 +620,7 @@ void radar_show_history(const int distances[181],
                     GREEN, BLACK, 12);
 
     // display maximum radar range
-    lcd_draw_string(252, 216, "RANGE: 6M",
+    lcd_draw_string(252, 216, "RANGE: 3M",
                     GREEN, BLACK, 12);
 }
 
