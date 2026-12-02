@@ -1,4 +1,5 @@
 #include "header.h"
+//#include "hardware/sync.h"
 
 void display_test(void)
 {
@@ -52,12 +53,6 @@ void pwm_test(void){
         sleep_ms(10); 
     }
 }
-
-
-#include "hardware/sync.h"
-
-
-#include "hardware/sync.h"
 
 // onboard buttons
 #define MODE_BUTTON 21

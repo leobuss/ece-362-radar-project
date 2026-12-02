@@ -12,6 +12,7 @@
 #include "sd/ff.h"
 #include "sd/diskio.h"
 #include "pico/time.h"
+#include "hardware/sync.h"
 
 // tft lcd functions
 void lcd_init(void);

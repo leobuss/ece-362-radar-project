@@ -22,18 +22,27 @@ static int direction = 1;
 // time the current measurement started
 static uint64_t tof_start_us = 0;
 
+// ui 
+#define MODE_BUTTON 21
+#define HISTORY_BUTTON 26
+#define HISTORY_COUNT 3
+
+static volatile bool mode_pressed = false;
+static volatile bool history_pressed = false;
+
 // irq functions
 int64_t move_servo_irq(alarm_id_t id, void *data);
 int64_t servo_settled_irq(alarm_id_t id, void *data);
 int64_t tof_check_irq(alarm_id_t id, void *data);
+static void radar_button_irq(uint gpio, uint32_t events);
 
 // test functions
 // #define DISPLAY_TEST
 // #define PWM_TEST
 // #define SD_TEST
 // #define I2C_TEST 
-#define RADAR_TEST
-// #define MAIN
+// #define RADAR_TEST
+ #define MAIN
 // main
 
 void schedule_timer(uint32_t delay_ms, alarm_callback_t callback)
@@ -61,6 +70,49 @@ int64_t tof_check_irq(alarm_id_t id, void *data)
 {
     tof_check_due = true;
     return 0;
+}
+
+// gpio interrupt: signal which button was pressed
+static void radar_button_irq(uint gpio, uint32_t events)
+{
+    if (events & GPIO_IRQ_EDGE_RISE)
+    {
+        if (gpio == MODE_BUTTON)
+        {
+            mode_pressed = true;
+        }
+        else if (gpio == HISTORY_BUTTON)
+        {
+            history_pressed = true;
+        }
+    }
+}
+
+// initialize onboard buttons and enable gpio interrupts
+static void radar_init_buttons(void)
+{
+    // configure mode button as input
+    gpio_init(MODE_BUTTON);
+    gpio_set_dir(MODE_BUTTON, GPIO_IN);
+
+    // configure history button as input
+    gpio_init(HISTORY_BUTTON);
+    gpio_set_dir(HISTORY_BUTTON, GPIO_IN);
+
+    // register gpio interrupt handler for mode button
+    gpio_set_irq_enabled_with_callback(
+        MODE_BUTTON,
+        GPIO_IRQ_EDGE_RISE,
+        true,
+        &radar_button_irq
+    );
+
+    // enable history button using same interrupt handler
+    gpio_set_irq_enabled(
+        HISTORY_BUTTON,
+        GPIO_IRQ_EDGE_RISE,
+        true
+    );
 }
 
 // process reading and schedule next position
@@ -100,6 +152,9 @@ void process_measurement(int distance)
     // update display
     radar_update(measured_angle, display_distance);
 }
+
+
+
 int main(void)
 {
     stdio_init_all();
@@ -115,57 +170,116 @@ int main(void)
             return 1;
         }
         lcd_init();
+        radar_init_buttons();
         pwm_start();
         radar_draw_background();
+
+        // start in live scan mode
+        bool history_mode = false;
+        int history_index = 0;
+
         // start moving servo
         pwm_seek(-90);
         schedule_timer(300, servo_settled_irq);
 
         while (true)
         {
-            if (servo_settled) // servo is at final position
+            uint32_t interrupts = save_and_disable_interrupts();
+            bool mode_event = mode_pressed;
+            bool history_event = history_pressed;
+            mode_pressed = false;
+            history_pressed = false;
+            restore_interrupts(interrupts);
+
+            // toggle between live scan and scan history
+            if (mode_event)
             {
-                servo_settled = false;
-                if (tof_begin_measurement() != 0)
+                history_mode = !history_mode;
+
+                if (history_mode)
                 {
-                    process_measurement(TOF_ERROR);
+                    // open newest historical scan
+                    history_index = 0;
+
+                    //radar_show_history(
+                    //mock_history[history_index],
+                    //mock_minutes[history_index],
+                    //history_index + 1,
+                    //HISTORY_COUNT
+                //);
                 }
                 else
                 {
-                    tof_start_us = time_us_64();
-                    // measurement after delay
-                    schedule_timer(TOF_CHECK_DELAY_MS, tof_check_irq);
+                    // clear history and resume live scan
+                    radar_reset();
+                    radar_draw_mode(false, 0);
+
                 }
             }
-            if (tof_check_due)
+
+            // cycle through historical scans
+            if (history_mode && history_event && !mode_event)
             {
-                tof_check_due = false;
+                history_index++;
 
-                int distance = TOF_NO_TARGET;
-                int status = tof_read_if_ready(&distance);
+                // wrap around to newest scan
+                if (history_index >= HISTORY_COUNT)
+                    history_index = 0;
 
-                if (status == 1) // measurement done
+                //radar_show_history(
+                //    mock_history[history_index],
+                //    mock_minutes[history_index],
+                //    history_index + 1,
+                //    HISTORY_COUNT
+                //);
+            }
+
+            if (!history_mode)
+            {
+                if (servo_settled) // servo is at final position
                 {
-                    process_measurement(distance);
-                }
-                else if (status == 0) // measurement still in progress
-                {
-                    if (time_us_64() - tof_start_us >= TOF_TIMEOUT_MS * 1000ULL)
+                    servo_settled = false;
+                    if (tof_begin_measurement() != 0)
                     {
                         process_measurement(TOF_ERROR);
                     }
                     else
                     {
-                        schedule_timer(TOF_RECHECK_MS, tof_check_irq);
+                        tof_start_us = time_us_64();
+                        // measurement after delay
+                        schedule_timer(TOF_CHECK_DELAY_MS, tof_check_irq);
                     }
                 }
-                else
+                if (tof_check_due)
                 {
-                    process_measurement(TOF_ERROR);
+                    tof_check_due = false;
+
+                    int distance = TOF_NO_TARGET;
+                    int status = tof_read_if_ready(&distance);
+
+                    if (status == 1) // measurement done
+                    {
+                        process_measurement(distance);
+                    }
+                    else if (status == 0) // measurement still in progress
+                    {
+                        if (time_us_64() - tof_start_us >= TOF_TIMEOUT_MS * 1000ULL)
+                        {
+                            process_measurement(TOF_ERROR);
+                        }
+                        else
+                        {
+                            schedule_timer(TOF_RECHECK_MS, tof_check_irq);
+                        }
+                    }
+                    else
+                    {
+                        process_measurement(TOF_ERROR);
+                    }
                 }
             }
-
         }
+
     #endif
 
 
