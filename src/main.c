@@ -25,7 +25,7 @@ static uint64_t tof_start_us = 0;
 // ui 
 #define MODE_BUTTON 21
 #define HISTORY_BUTTON 26
-#define HISTORY_COUNT 3
+int distances[181];
 
 static volatile bool mode_pressed = false;
 static volatile bool history_pressed = false;
@@ -36,6 +36,7 @@ static FATFS fs;
 static FIL   logfile;   
 static bool  sd_ok = false;
 static int numwrites = 0;
+static int scanno = 0;
 
 // irq functions
 int64_t move_servo_irq(alarm_id_t id, void *data);
@@ -122,18 +123,172 @@ static void radar_init_buttons(void)
     );
 }
 
+//should probably be in separate file
+int sd_read_last_scanno(const char *path)
+{
+    FIL f;
+    if (f_open(&f, path, FA_READ) != FR_OK)
+    {
+        return -1;// no file yet
+    }
+
+    FSIZE_t size  = f_size(&f);
+    FSIZE_t start = (size > 128) ? size - 128 : 0;
+
+    char buf[129];
+    UINT br = 0;
+    int  result = -1;
+
+    if (f_lseek(&f, start) == FR_OK &&
+        f_read(&f, buf, 128, &br) == FR_OK && br > 0)
+    {
+        buf[br] = '\0';
+        char *end = buf + br;
+
+        while (end > buf)
+        {
+            // skip trailing CR/LF
+            while (end > buf && (end[-1] == '\n' || end[-1] == '\r'))
+            {
+                end--;
+            }
+            if (end == buf)
+            {
+                break;
+            }
+
+            // find start of line
+            char *line = end;
+            while (line > buf && line[-1] != '\n')
+            {
+                line--;
+            }
+
+            // handle file cutoff
+            if (line == buf && start > 0)
+            {
+                break;
+            }
+
+            *end = '\0';
+            int a, d, s;
+            if (sscanf(line, "%d,%d,%d", &a, &d, &s) == 3)
+            {
+                result = s;
+                break;
+            }
+            end = line; // handle bad line
+        }
+    }
+
+    f_close(&f);
+    return result;
+}
+
+
+// reads scan data into vector
+// pretty sure this will lose lines. probably not too bog of a problem
+static void sd_read_data(const char *path, int des_scanno)
+{
+    // clear array
+    for(int i = 0; i <= 180; i++){
+        distances[i] = -1;
+    }
+    
+    int cur_s = scanno;
+
+    FIL f;
+    if (f_open(&f, path, FA_READ) != FR_OK)
+    {
+        return -1;// no file yet
+    }
+
+    FSIZE_t size  = f_size(&f);
+    FSIZE_t start = (size > 4096) ? size - 4096 : 0; //probably too big
+
+    char buf[4097];
+    UINT br = 0;
+
+    while (cur_s >= des_scanno){
+        if (f_lseek(&f, start) == FR_OK &&
+            f_read(&f, buf, 4096, &br) == FR_OK && br > 0)
+        {
+            buf[br] = '\0';
+            char *end = buf + br;
+
+            while (end > buf)
+            {
+                // skip trailing CR/LF
+                while (end > buf && (end[-1] == '\n' || end[-1] == '\r'))
+                {
+                    end--;
+                }
+                if (end == buf)
+                {
+                    break;
+                }
+
+                // find start of line
+                char *line = end;
+                while (line > buf && line[-1] != '\n')
+                {
+                    line--;
+                }
+
+                // handle file cutoff
+                if (line == buf && start > 0)
+                {
+                    break;
+                }
+
+                *end = '\0';
+                int a, d, s; //angle, distance, scanno
+                if (sscanf(line, "%d,%d,%d", &a, &d, &s) == 3)
+                {
+                    if(s < cur_s)
+                    {
+                        cur_s = s;
+                    }
+                    if(s == des_scanno)
+                    {
+                        distances[a + 90] = d;
+                    }
+                    if(s < des_scanno)
+                    {
+                        break; //kick out if prior scan is reached
+                    }
+                }
+                end = line; // handle bad line / advance to next
+            }
+        }
+
+        if(start == 0)
+        {
+            break;
+        }
+        
+        start = (start > 4096) ? start - 4096 : 0;
+    }
+
+    f_close(&f);
+    return;
+}
+
 // set up sd card log
 static bool sd_log_open(void)
 {
     // set timestamps
-    set_fattime(2026, 12, 1, 19, 43, 0);
+    set_fattime(2026, 12, 1, 19, 43, 0); //time for file timestamp
 
-    FRESULT fr = f_mount(&fs, "", 1);          // 1 = mount now (runs disk_initialize)
+    FRESULT fr = f_mount(&fs, "", 1);
     if (fr != FR_OK) 
     {
         printf("mount failed: %d\n", fr); 
         return false; 
     }
+
+    //read last saved scan number
+    scanno = sd_read_last_scanno("SCANLOG.TXT") + 1;
 
     // open or create log file, seek to end
     fr = f_open(&logfile, "SCANLOG.TXT", FA_WRITE | FA_OPEN_APPEND);
@@ -143,7 +298,7 @@ static bool sd_log_open(void)
         return false; 
     }
 
-    //f_printf(&logfile, "angle,distance_mm\n"); //column labels
+    //f_printf(&logfile, "angle,distance_mm,scanno\n"); //column labels. Need to only place header at beginning of file.
     f_sync(&logfile); //confirm write
     return true;
 }
@@ -164,7 +319,7 @@ void process_measurement(int distance)
 
     if (detected && sd_ok)
     {
-        f_printf(&logfile, "%d,%d\n", measured_angle, distance);
+        f_printf(&logfile, "%d,%d,%d\n", measured_angle, distance, scanno);
         if (++numwrites % 10 == 0) 
         {
             f_sync(&logfile);   // flush every 10 records
@@ -184,6 +339,7 @@ void process_measurement(int distance)
     {
         direction = -direction;
         next_angle = angle + direction * SERVO_STEP;
+        scanno++;
     }
 
     angle = next_angle;
@@ -194,8 +350,6 @@ void process_measurement(int distance)
     // update display
     radar_update(measured_angle, display_distance);
 }
-
-
 
 int main(void)
 {
@@ -242,15 +396,16 @@ int main(void)
 
                 if (history_mode)
                 {
-                    // open newest historical scan
                     history_index = 0;
+                    // open newest historical scan
+                    // effectively a hold
+                    sd_read_data("SCANLOG.TXT", scanno);
 
-                    //radar_show_history(
-                    //mock_history[history_index],
-                    //mock_minutes[history_index],
-                    //history_index + 1,
-                    //HISTORY_COUNT
-                //);
+                    radar_show_history(
+                    distances,
+                    0, //placeholder for minutes. possibly remove functionality.
+                    scanno,
+                    scanno);
                 }
                 else
                 {
@@ -267,15 +422,18 @@ int main(void)
                 history_index++;
 
                 // wrap around to newest scan
-                if (history_index >= HISTORY_COUNT)
+                if (history_index >= scanno)
+                {
                     history_index = 0;
+                }
 
-                //radar_show_history(
-                //    mock_history[history_index],
-                //    mock_minutes[history_index],
-                //    history_index + 1,
-                //    HISTORY_COUNT
-                //);
+                sd_read_data("SCANLOG.TXT", scanno - history_index);
+
+                radar_show_history(
+                    distances,
+                    0, //placeholder for minutes. possibly remove functionality.
+                    scanno - history_index,
+                    scanno);
             }
 
             if (!history_mode)
@@ -325,12 +483,6 @@ int main(void)
         }
 
     #endif
-
-
-
-
-
-
     #ifdef DISPLAY_TEST
         display_test();
     #endif
